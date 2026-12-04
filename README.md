@@ -20,14 +20,21 @@ O MeuStreamMux reúne fontes configuradas por você, escolhe o vídeo e a dublag
 ## Como funciona por dentro
 
 ```mermaid
-flowchart LR
+flowchart TD
     A["Fontes de vídeo 4K HDR ou 1080p + áudio PT-BR"] --> B["Sondagem FFprobe e pareamento — cache de 24 h"]
     B --> C["Auto-sincronia quando necessária — 5 pontos, passa-baixa de 350 Hz e onsets"]
     C --> D["Remux direto em HLS — vídeo sem recodificação, RAM Disk opcional"]
     D --> E["Clientes na rede — Fire TV 4K Max, Smart TV, Android, iOS e VLC"]
 ```
 
-A primeira busca dispõe de até **15 segundos** para responder. A busca pode continuar em segundo plano, com aviso no painel e na bandeja quando encontra um par após o prazo. A auto-sincronia reaproveita offsets validados e só inicia uma nova análise se a diferença de duração for de pelo menos **1,5 s**. O ajuste automático depende de som em comum entre as fontes. Edições diferentes ainda podem exigir a escolha de outro par.
+A primeira busca dispõe de até **15 segundos** para responder. A busca pode continuar em segundo plano, com aviso no painel e na bandeja quando encontra um par após o prazo. A auto-sincronia reaproveita offsets validados. Em pares com áudio externo e faixa de referência, a análise pode rodar antes do play mesmo com durações iguais. O ajuste automático depende de som em comum entre as fontes. Edições diferentes ainda podem exigir a escolha de outro par.
+
+## Recursos principais
+
+- **Seletor de Idioma Preferido.** Escolha **Português (PT-BR)**, **Español Latino (ES-LAT)**, **Inglês (EN)** ou **Todos os idiomas**. PT-BR é o padrão. Os modos exclusivos entregam uma faixa. **Todos os idiomas** oferece o áudio pareado e as demais faixas disponíveis no vídeo original em rendições HLS separadas.
+- **Auto-Sincronia Vocal em 5 pontos.** Compara sinais na banda de **300–3.000 Hz** e pode corrigir offsets validados de até **±15 s** no áudio externo, mesmo quando as durações coincidem.
+- **Sonda universal de áudio.** Consulta todas as fontes ativas e pode sondar candidatos HTTP/HLS elegíveis sem tamanho anunciado, dentro das cotas de busca.
+- **Seleção de vídeo.** Exibe até **2 opções 4K e 2 opções 1080p**, com confiança de sincronia antes do tamanho dentro de cada resolução.
 
 ## Por que rodar no PC Windows?
 
@@ -53,7 +60,7 @@ Para atualizar, saia pelo ícone da bandeja e instale na mesma pasta. A configur
 | **Painel do addon de vídeo** | Deixe todas as qualidades disponíveis para a busca. Se houver opção, ative **Somente em cache** e **Desduplicar resultados**. A saída do MeuStreamMux prioriza vídeo elegível em **4K e 1080p**. |
 | **Fontes e Pareamento** | Cole URLs `manifest.json` de fontes de vídeo e de dublagem PT-BR. Use **+ Adicionar Fonte** para uma URL ou **Colar em Lote** para várias. Ative as fontes desejadas e clique em **Testar fontes ativas**. |
 | **Atalho Torrentio + Debrid** | Escolha TorBox, Real-Debrid, AllDebrid ou Premiumize e forneça a chave da sua conta. O painel monta o link. Links configurados podem conter credenciais. Mantenha-os privados. |
-| **Qualidade e Áudio** | Comece pelo perfil padrão de até **2 opções 4K e 1 opção 1080p**, com o tamanho máximo em branco. Use **Somente Dublado PT-BR** para uma faixa e carregamento mais simples. Desmarque para oferecer também áudios originais e legendas compatíveis, quando disponíveis. |
+| **Qualidade e Áudio** | Comece pelo perfil de até **2 opções 4K e 2 opções 1080p**, com o tamanho máximo em branco. Selecione o idioma de áudio desejado ou **Todos os idiomas** para disponibilizar também as faixas originais e legendas compatíveis. |
 | **Plano B de áudio** | Adicione uma fonte HTTP com dublagem PT-BR ou configure uma lista **IPTV M3U (VOD)**. Use **Testar Link M3U** para conferir a resposta. |
 
 **Séries antigas:** mantenha mais de uma fonte de dublagem e permita tanto 4K quanto 1080p. Recapitulações e vinhetas diferentes podem mudar a duração e o ponto em que começa a fala. Comece por uma fonte sem a marca `[~Xs diff]`, confira a sincronia e, se necessário, experimente outro par ou o ajuste de áudio por fonte. A ausência do aviso indica uma diferença de duração pequena, que ainda pode esconder cortes diferentes.
