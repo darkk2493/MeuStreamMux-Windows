@@ -21,8 +21,8 @@ O MeuStreamMux reúne fontes configuradas por você, escolhe o vídeo e a dublag
 
 ```mermaid
 flowchart TD
-    A["Fontes de vídeo 4K HDR ou 1080p + áudio PT-BR"] --> B["Sondagem FFprobe e pareamento — cache de 24 h"]
-    B --> C["Auto-sincronia quando necessária — 5 pontos, passa-baixa de 350 Hz e onsets"]
+    A["Fontes de vídeo 4K HDR ou 1080p + áudio PT-BR / ES-LAT / EN"] --> B["Sondagem FFprobe e pareamento — cache de 24 h"]
+    B --> C["Auto-sincronia quando necessária — 5 pontos, banda vocal 300–3.000 Hz e onsets"]
     C --> D["Remux direto em HLS — vídeo sem recodificação, RAM Disk opcional"]
     D --> E["Clientes na rede — Fire TV 4K Max, Smart TV, Android, iOS e VLC"]
 ```
