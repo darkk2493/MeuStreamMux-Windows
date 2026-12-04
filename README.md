@@ -1,36 +1,78 @@
-# MeuStreamMux 1.5.0 para Windows
+<p align="center"><img src="./logo.svg" alt="Logo do MeuStreamMux" width="96"></p>
 
-O MeuStreamMux é um servidor doméstico desenvolvido para o Nuvio. Ele consulta os addons que você configurar, usa o FFprobe para validar as faixas e junta vídeo 4K ou 1080p com áudio em português. O resultado é transmitido em HLS na rede local. Também é possível abrir o último stream no VLC.
+<h1 align="center">MeuStreamMux para Windows</h1>
 
-## O que há na versão 1.5.0
+<p align="center"><strong>Vídeo 4K HDR ou 1080p com áudio dublado PT-BR, do seu PC para o Nuvio.</strong></p>
 
-- **Dual-Stream 4K + PT-BR.** Combina fontes de vídeo e áudio quando resolução, idioma e sincronia atendem aos critérios. O vídeo é remuxado sem recodificação.
-- **Multi-TV no Wi-Fi.** Escolha até 2, 4 ou 6 jobs de reprodução simultâneos. O padrão é 4. Cada job de reprodução tem seus próprios arquivos temporários. A capacidade prática depende da rede, das fontes e do PC.
-- **Sincronia por fonte.** Ajuste a faixa de áudio de cada addon em −2 a +2 segundos. O ajuste se soma ao ajuste global e vale para novos jobs que usam o áudio dessa fonte.
-- **Atalho Torrentio + Debrid.** Monte a URL do manifesto na aba **Fontes e Pareamento**. A credencial do serviço fica na URL do addon. Mantenha esses links privados.
-- **Aviso na bandeja.** Quando uma busca conclui o pareamento em segundo plano, o lançador pede ao Windows que mostre um balão. O menu **Notificações de Busca Concluída** permite silenciar os avisos.
-- **Diagnóstico.** Consulte streams ativos e espaço temporário HLS. O botão de limpeza libera cache, quarentena e arquivos de sessões inativas. A primeira busca mantém o prazo de 15 segundos e o cache de sondagens permanece válido por até 24 horas.
+<p align="center">
+  <img alt="Windows 10 e 11 (x64)" src="https://img.shields.io/badge/Windows-10%20%7C%2011-2563eb?style=flat-square">
+  <img alt="Node.js 24.22.3 no pacote atual" src="https://img.shields.io/badge/Node.js-24.22.3-339933?style=flat-square">
+  <img alt="FFmpeg e FFprobe incluídos" src="https://img.shields.io/badge/FFmpeg-%2B%20FFprobe-15803d?style=flat-square">
+  <img alt="4K HDR10 e Dolby Vision híbrido" src="https://img.shields.io/badge/4K-HDR10%20%7C%20DV%20h%C3%ADbrido-7c3aed?style=flat-square">
+  <img alt="Auto-Sincronia Acústica 5x" src="https://img.shields.io/badge/Auto--Sincronia-Ac%C3%BAstica%205%C3%97-0891b2?style=flat-square">
+  <img alt="RAM Disk opcional" src="https://img.shields.io/badge/RAM%20Disk-opcional-ea580c?style=flat-square">
+</p>
 
-## Instalação
+O MeuStreamMux reúne fontes configuradas por você, escolhe o vídeo e a dublagem em português e entrega a reprodução por HLS na rede local. O servidor roda na bandeja do Windows e atende TVs, celulares e computadores com o PC ligado.
 
-1. Baixe e execute **MeuStreamMux-Setup.exe**. A instalação padrão usa a pasta de programas do seu usuário.
-2. Escolha se deseja um atalho e se o lançador deve abrir com o Windows. Para usar em outros aparelhos, autorize o pedido do Windows para liberar TCP 7000 no perfil **Privado**, limitado à sub-rede local.
-3. Abra o **MeuStreamMux**. O ícone fica na bandeja do Windows. O painel abre em [localhost:7000/configure](http://localhost:7000/configure).
-4. Na aba **Fontes e Pareamento**, cole os links `manifest.json` dos addons, ou use **+ Atalho Torrentio + Debrid**. Em **Qualidade e Áudio**, escolha o perfil e a quantidade de telas. Clique em **Salvar Configurações**.
-5. Na aba **Links e VLC**, copie o **Link Local** para o Nuvio no próprio PC ou o **Link da Rede (Wi-Fi)** para a TV. Cole o link na seção **Addons** do Nuvio. Mantenha TV e PC na mesma rede privada e o servidor ligado.
-6. Se a primeira busca terminar sem a opção desejada, aguarde a conclusão em segundo plano e atualize a lista no Nuvio. Para usar o VLC, copie o link do último stream e abra-o como fluxo de rede.
+[**Baixar MeuStreamMux-Setup.exe em Releases**](https://github.com/darkk2493/MeuStreamMux-Windows/releases)
 
-Para atualizar uma instalação existente, saia pelo ícone da bandeja e instale na mesma pasta. O pacote distribui os componentes do aplicativo e o formato de configuração existente continua compatível.
+## Como funciona por dentro
+
+```mermaid
+flowchart TD
+    A["Fontes de vídeo 4K HDR ou 1080p + áudio PT-BR"] --> B["Sondagem FFprobe e pareamento — cache de 24 h"]
+    B --> C["Auto-sincronia quando necessária — 5 pontos, passa-baixa de 350 Hz e onsets"]
+    C --> D["Remux direto em HLS — vídeo sem recodificação, RAM Disk opcional"]
+    D --> E["Clientes na rede — Fire TV 4K Max, Smart TV, Android, iOS e VLC"]
+```
+
+A primeira busca dispõe de até **15 segundos** para responder. A busca pode continuar em segundo plano, com aviso no painel e na bandeja quando encontra um par após o prazo. A auto-sincronia reaproveita offsets validados e só inicia uma nova análise se a diferença de duração for de pelo menos **1,5 s**. O ajuste automático depende de som em comum entre as fontes. Edições diferentes ainda podem exigir a escolha de outro par.
+
+## Por que rodar no PC Windows?
+
+- **Um servidor para a casa.** O PC centraliza as fontes, o cache e as configurações. Cada dispositivo instala o link da rede no Nuvio. O painel oferece limites de **2, 4 ou 6** sessões simultâneas.
+- **Menos trabalho na CPU.** Com **Forçar Remux Direto**, o FFmpeg copia o vídeo e a TV faz a decodificação. O processamento de áudio e a geração de HLS ainda usam CPU. O 4K HDR depende da fonte e do aparelho. Dolby Vision híbrido com HDR pode passar pela triagem; Dolby Vision sem HDR é filtrado.
+- **Controle pela bandeja.** O ícone perto do relógio dá acesso ao painel, aos links e às notificações. O VLC pode abrir o último stream como fluxo de rede.
+- **Temporários configuráveis.** Use o TEMP do Windows ou uma pasta dedicada em RAM Disk. O painel de diagnóstico mostra sessões e espaço em uso.
+
+## Instalação rápida
+
+1. Em **Releases**, baixe e execute **MeuStreamMux-Setup.exe** em um PC Windows 10 ou 11 x64. O pacote inclui Node.js, FFmpeg e FFprobe.
+2. Escolha se o aplicativo deve iniciar com o Windows. Para assistir em outro aparelho, autorize a regra de entrada **TCP 7000** no perfil **Privado**, limitada à sub-rede local.
+3. Abra o **MeuStreamMux**. O ícone fica perto do relógio e o painel abre em [localhost:7000/configure](http://localhost:7000/configure).
+4. Configure as fontes e clique em **Salvar Configurações**. Na aba **Links e VLC**, copie o **Link Local** para o próprio PC ou o **Link da Rede (Wi-Fi)** para Fire TV, Smart TV, Android ou iOS. Cole o link em **Nuvio → Configurações → Addons → Adicionar por URL**.
+5. Mantenha o PC e o aparelho na mesma rede privada. Ao abrir um título pela primeira vez, aguarde o pareamento. Se aparecer o aviso de busca concluída, atualize a lista no Nuvio.
+
+Para atualizar, saia pelo ícone da bandeja e instale na mesma pasta. A configuração e os caches locais ficam na instalação existente.
+
+## Configuração prática das fontes
+
+| Onde | O que configurar |
+|---|---|
+| **Painel do addon de vídeo** | Deixe todas as qualidades disponíveis para a busca. Se houver opção, ative **Somente em cache** e **Desduplicar resultados**. A saída do MeuStreamMux prioriza vídeo elegível em **4K e 1080p**. |
+| **Fontes e Pareamento** | Cole URLs `manifest.json` de fontes de vídeo e de dublagem PT-BR. Use **+ Adicionar Fonte** para uma URL ou **Colar em Lote** para várias. Ative as fontes desejadas e clique em **Testar fontes ativas**. |
+| **Atalho Torrentio + Debrid** | Escolha TorBox, Real-Debrid, AllDebrid ou Premiumize e forneça a chave da sua conta. O painel monta o link. Links configurados podem conter credenciais. Mantenha-os privados. |
+| **Qualidade e Áudio** | Comece pelo perfil padrão de até **2 opções 4K e 1 opção 1080p**, com o tamanho máximo em branco. Use **Somente Dublado PT-BR** para uma faixa e carregamento mais simples. Desmarque para oferecer também áudios originais e legendas compatíveis, quando disponíveis. |
+| **Plano B de áudio** | Adicione uma fonte HTTP com dublagem PT-BR ou configure uma lista **IPTV M3U (VOD)**. Use **Testar Link M3U** para conferir a resposta. |
+
+**Séries antigas:** mantenha mais de uma fonte de dublagem e permita tanto 4K quanto 1080p. Recapitulações e vinhetas diferentes podem mudar a duração e o ponto em que começa a fala. Comece por uma fonte sem a marca `[~Xs diff]`, confira a sincronia e, se necessário, experimente outro par ou o ajuste de áudio por fonte. A ausência do aviso indica uma diferença de duração pequena, que ainda pode esconder cortes diferentes.
+
+**Avançar e voltar:** com o remux direto ligado, o seek depende dos quadros-chave e da janela HLS disponível. Ao desativá-lo, o modo VOD sob demanda pode oferecer a barra completa quando a duração é conhecida, com maior uso de CPU. A interface de faixas e de progresso depende do player.
+
+## RAM Disk opcional com ImDisk
+
+1. Instale o [ImDisk Toolkit](https://sourceforge.net/projects/imdisk-toolkit/) e abra o configurador do RAM Disk.
+2. Escolha uma letra livre, como **R:**, sistema de arquivos **NTFS**, alocação dinâmica e um teto compatível com a memória livre do PC. Para remontar no boot, use **Launch at Windows Startup**.
+3. Crie a pasta `R:\MeuStreamMux-Temp`. Se o volume for recriado vazio a cada inicialização, configure a criação da pasta após a montagem.
+4. No MeuStreamMux, abra **Cache e Diagnóstico**, informe esse caminho em **Pasta Temporária / RAM Disk** e salve. Faça um teste de reprodução e acompanhe a ocupação no painel.
+
+O servidor usa o TEMP do Windows se a pasta estiver indisponível ou se a checagem inicial indicar espaço insuficiente. A limpeza deslizante mantém uma janela de retrocesso sujeita aos limites de cache. O RAM Disk é volátil e se destina aos segmentos temporários. A configuração e os caches persistentes ficam na pasta do aplicativo.
 
 ## Compilar no Windows
 
-Execute `build-installer.ps1` no PowerShell. O script compila o lançador com o compilador C# do Windows e, com o Inno Setup 6 disponível, gera `dist/MeuStreamMux-Setup.exe`. O payload usa uma lista explícita de arquivos e exclui os dados locais de configuração e sondagem.
-
-## Retomada e faixas no player
-
-- No HLS progressivo, o player pode navegar pelos trechos que já recebeu. Um link HLS com `?start=120.500` abre uma sessão no ponto solicitado em segundos e recodifica o vídeo desse job para permitir o corte entre quadros-chave. A reprodução a partir do início continua usando remux. Em 4K, um job com corte pode exigir mais CPU.
-- O áudio dublado ocupa a primeira faixa. Os áudios originais seguem no MPEG-TS e legendas de texto compatíveis são disponibilizadas em WebVTT. A troca de faixas depende do player.
+Execute `build-installer.ps1` no PowerShell. Com o compilador C# do Windows e o Inno Setup 6 disponíveis, o build gera `dist/MeuStreamMux.exe` e `dist/MeuStreamMux-Setup.exe`. O instalador usa uma lista explícita de arquivos e exclui credenciais e caches locais.
 
 ## Créditos
 
-O MeuStreamMux para Windows faz parte do ecossistema **MeuStreamMux**, que também inclui **MeuStreamMux-Android** e **MeuStreamMux-Docker**. Agradecemos em especial ao projeto **MeuStreamMux-Docker**, de **raphaelfuchter / RF177**, pelas contribuições e inspirações no atalho rápido Debrid, fluxo Multi-TV, corte preciso ao avançar ou voltar e suporte a múltiplas faixas. O motor usa Node.js, FFmpeg e FFprobe.
+Obrigado a **raphaelfuchter (RF177)** pelo fork comunitário [MeuStreamMux-Docker](https://github.com/raphaelfuchter/MeuStreamMux-Docker) e pelas contribuições e inspirações no atalho Debrid, no fluxo Multi-TV, no corte sincronizado e no suporte a múltiplas faixas. O ecossistema também inclui o **MeuStreamMux-Android**. O motor usa **Node.js**, **FFmpeg** e **FFprobe**.
