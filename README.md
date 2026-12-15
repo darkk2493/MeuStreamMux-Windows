@@ -20,7 +20,7 @@ O MeuStreamMux reúne fontes configuradas por você, escolhe o vídeo e a dublag
 ## Como funciona por dentro
 
 ```mermaid
-flowchart TD
+flowchart LR
     A["Fontes de vídeo 4K HDR ou 1080p + áudio PT-BR / ES-LAT / EN"] --> B["Sondagem FFprobe e pareamento — cache de 24 h"]
     B --> C["Auto-sincronia quando necessária — 5 pontos, banda vocal 300–3.000 Hz e onsets"]
     C --> D["Remux direto em HLS — vídeo sem recodificação, RAM Disk opcional"]
