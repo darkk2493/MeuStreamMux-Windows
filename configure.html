@@ -209,7 +209,7 @@ function sourceLabel(row) {
 }
 function sourceRole(row) {
   const label = sourceLabel(row);
-  if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|pt[\s._-]*br|dublad/i.test(label)) return 'audio';
+  if (/fenix|frost[\s._-]*stream|brasil[\s._-]*rd|iracema|pt[\s._-]*br|dublad|\b(?:king[\s._-]*cine|fast[\s._-]*cine|kydra(?:[\s._-]*web)?)\b/i.test(label)) return 'audio';
   if (/torrentio|comet|aiostreams|meteor|mediafusion|debrid|torbox|v[ií]deo|https?[\s._-]+v[ií]deo/i.test(label)) return 'video';
   return 'unknown';
 }
