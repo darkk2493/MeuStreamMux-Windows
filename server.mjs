@@ -130,7 +130,7 @@ const pendingSegmentCleanup = new Set();
 const hlsReaders = new Map();
 let hlsUsageSample;
 const maxStreams = () => [2, 4, 6].includes(config.maxConcurrentStreams) ? config.maxConcurrentStreams : 4;
-const sessionIdle = 120000;
+const sessionIdle = 15 * 60 * 1000;
 const sweepInterval = 15000;
 let saving = false;
 let lastBackgroundPairAt = 0;
@@ -413,14 +413,16 @@ async function resolveMedia(source, signal, resolveTimeoutMs) {
   const timeout = AbortSignal.timeout(resolveTimeoutMs ?? (url.pathname.includes('/resolve/') ? 18000 : 8000));
   const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
   let headers = mediaHeaders(source.headers);
+  let debrid = source.debrid === true;
   for (let hop = 0; hop <= 5; hop++) {
+    debrid ||= debridOrDownload(url);
     const request = { method: 'GET', headers, redirect: 'manual', signal: requestSignal };
     // Give the addon's own resolver a plain GET. The redirected media can
     // still use Range, with the normal cross-origin header filtering.
     const addonResolver = hop === 0 && source.nativeProbePriority && url.hostname === source.addonHost;
     const ranged = !addonResolver && !rangeBypassHosts.has(url.hostname) && !/\.(?:m3u8|mpd)$/i.test(url.pathname);
-    let response = await fetch(url, ranged ? { ...request, headers: { ...headers, range: 'bytes=0-1' } } : request);
-    if (ranged && [400, 403, 416, 502].includes(response.status)) {
+    let response = await fetch(url, ranged ? { ...request, headers: { ...headers, range: 'bytes=0-1023' } } : request);
+    if (ranged && (debrid ? [400, 416] : [400, 403, 416, 502]).includes(response.status)) {
       const remember = response.status !== 400;
       await response.body?.cancel();
       response = await fetch(url, request);
@@ -431,8 +433,8 @@ async function resolveMedia(source, signal, resolveTimeoutMs) {
       }
     }
     const location = response.headers.get('location');
-    await response.body?.cancel();
     if (location && [301, 302, 303, 307, 308].includes(response.status)) {
+      await response.body?.cancel();
       const next = sourceURL(new URL(location, url));
       if (source.audioReserve && debridOrDownload(next)) throw new Error('Reserva de áudio redirecionou para Debrid ou download');
       if (next.origin !== url.origin) {
@@ -442,10 +444,53 @@ async function resolveMedia(source, signal, resolveTimeoutMs) {
       url = next;
       continue;
     }
-    if (!response.ok) throw new Error('HTTP ' + response.status);
-    return { ...source, url: url.href, headers, httpSize: responseSize(response, url) };
+    if (!response.ok || response.status === 202 || response.status === 204 ||
+        (debrid && response.headers.has('retry-after'))) {
+      await response.body?.cancel();
+      throw new Error('HTTP ' + response.status);
+    }
+    await checkMediaPrefix(response);
+    if (source.tracks) rejectDebridNotice({ debrid }, source.duration, source.tracks);
+    return { ...source, debrid, url: url.href, headers, httpSize: responseSize(response, url) };
   }
   throw new Error('Limite de redirecionamentos');
+}
+
+async function checkMediaPrefix(response) {
+  const reader = response.body?.getReader();
+  if (!reader) throw new Error('Resposta sem midia');
+  const prefix = Buffer.alloc(1024);
+  let length = 0;
+  try {
+    while (length < prefix.length) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      const bytes = value.subarray(0, prefix.length - length);
+      prefix.set(bytes, length);
+      length += bytes.length;
+      // A binary signature is sufficient. Text may arrive in several chunks.
+      if (prefix.subarray(0, length).includes(0)) break;
+    }
+    const sample = prefix.subarray(0, length).toString('utf8').trimStart();
+    const type = response.headers.get('content-type') || '';
+    if (!length || /^(?:text\/html|application\/(?:[\w.+-]*\+)?json|application\/x-bittorrent)\b/i.test(type) ||
+        /^(?:<!doctype\s+html|<html\b|<head\b|<body\b|[\[{])/i.test(sample) ||
+        (/^[\x20-\x7e\r\n\t]+$/.test(sample) &&
+          /\b(?:not cached|uncached|downloading|queued|in queue|torrent is being downloaded)\b/i.test(sample) &&
+          !/^#EXTM3U/.test(sample))) {
+      throw new Error('Resposta de aviso ou download pendente');
+    }
+  } finally {
+    await reader.cancel().catch(() => {});
+    reader.releaseLock();
+  }
+}
+
+function rejectDebridNotice(media, duration, tracks) {
+  if (media.debrid && duration > 0 && duration <= 120 &&
+      tracks.some(track => track.codec_type === 'video' && !track.disposition?.attached_pic)) {
+    throw new Error('Video curto de aviso do Debrid');
+  }
 }
 
 async function probe(stream, signal) {
@@ -563,7 +608,8 @@ function failureReason(error) {
   if (blocked) return (blocked[1].toLowerCase() === 'protocol' ? 'protocolo bloqueado: ' : 'formato bloqueado: ') + blocked[2];
   if (/not on whitelist/i.test(error.stderr || '')) return 'protocolo ou formato bloqueado';
   if (error instanceof SyntaxError) return 'resposta inválida';
-  if (error.message === 'Limite de redirecionamentos') return error.message;
+  if (['Limite de redirecionamentos', 'Resposta sem midia', 'Resposta de aviso ou download pendente',
+    'Video curto de aviso do Debrid'].includes(error.message)) return error.message;
   return typeof error.code === 'number' ? 'saída ' + error.code : 'falha sem código';
 }
 
@@ -645,6 +691,7 @@ async function inspectMedia(stream, signal) {
     const size = canonicalVideoSize(stream, probedSize, media.httpSize, isPlaylist);
     const duration = Number(data.format?.duration);
     const tracks = retainProbeTracks(data.streams || []);
+    rejectDebridNotice(media, duration, tracks);
     if (generation === probeCacheGeneration && duration > 0 && Number.isFinite(duration) && tracks.length) {
       const previous = probeCache.get(key);
       probeCache.delete(key);
@@ -1359,6 +1406,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
     .then(title => { officialTitle = title; }).catch(() => {}).finally(() => { catalogReady = true; });
   const controller = new AbortController();
   const seen = new Set();
+  let debridCandidateSelected = false;
   const queues = settings.addons.map(manifestURL => {
     const host = new URL(manifestURL).hostname;
     return { host, role: addonRole(host), pending: [], loaded: false, attempts: 0 };
@@ -1424,6 +1472,7 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
       if (settled) return;
       for (const queue of queues) queue.pending = queue.pending.filter(stream => {
         if (isQuarantined(stream.url)) return false;
+        if (settings.debridEconomyMode && debridCandidateSelected && stream.debrid) return false;
         const cached = cachedProbe(stream);
         if (!cached) return true;
         verified.push(cached);
@@ -1452,6 +1501,10 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
         const stream = preferAudio && choices.length ? choices.sort(audioProbeOrder)[0] :
           choices[0] || queue.pending[0];
         queue.pending.splice(queue.pending.indexOf(stream), 1);
+        if (settings.debridEconomyMode && stream.debrid) {
+          debridCandidateSelected = true;
+          for (const candidate of queues) candidate.pending = candidate.pending.filter(item => !item.debrid);
+        }
         queue.attempts++;
         dispatched++;
         active++;
@@ -1532,7 +1585,10 @@ async function findSources(type, id, settings, budget = 9500, early = true, onPr
               const identity = JSON.stringify([url, headers]);
               if (seen.has(identity)) continue;
               seen.add(identity);
-              batch.push({ url, headers, label, release,
+              const debrid = debridOrDownload(parsedURL) || torBoxCacheTag.test(label) || otherDebridCacheTag.test(label) ||
+                /\b(?:torbox|real[\s_-]*debrid|all[\s_-]*debrid|premiumize|debrid[\s_-]*link|tb\+|rd\+|ad\+)/i.test(label + ' ' + configuredName) ||
+                debridOrDownload(new URL(configuredManifest));
+              batch.push({ url, headers, label, release, debrid,
                 videoFilenameKey: normalizedVideoFilename({ url, filename, title: stream.title, description: stream.description }),
                 filename: typeof filename === 'string' ? filename : '',
                 seriesTitle: typeof stream.title === 'string' ? stream.title.slice(0, 512) : '',
@@ -1626,8 +1682,7 @@ async function remuxStart(source, track, requested, signal) {
   const keyframes = (packets || []).filter(packet => packet.flags?.includes('K'))
     .map(packet => Number(packet.pts_time) - origin)
     .filter(pts => Number.isFinite(pts) && pts <= requested + 0.001);
-  if (!keyframes.length) throw new Error('Quadro-chave indisponivel para remux.');
-  return Math.max(0, ...keyframes);
+  if (keyframes.length) return Math.max(0, ...keyframes);
 }
 
 async function prepareAudio(job, audio, offset) {
@@ -2638,7 +2693,7 @@ function audioRenditions(originals, selected) {
 async function mux(job, combination, generation) {
   const { video, audio, duration } = combination;
   const requestedOffset = job.seconds;
-  const directSeek = requestedOffset > 0 && job.forceDirectRemux;
+  let directSeek = false;
   let offset = requestedOffset;
   const initial = !job.ready;
   const adjustment = await audioAdjustment(job, combination);
@@ -2652,8 +2707,21 @@ async function mux(job, combination, generation) {
   let inputStage = 'video';
   try {
     const remoteVideo = await resolveMedia(video.source, job.controller.signal);
-    if (directSeek) offset = await remuxStart(remoteVideo, video.track, requestedOffset, job.controller.signal);
-    if (directSeek || (offset && adjustment)) sameInput = false;
+    if (requestedOffset > 0 && job.forceDirectRemux) {
+      const keyframe = await remuxStart(remoteVideo, video.track, requestedOffset, job.controller.signal)
+        .catch(error => {
+          if (job.controller.signal.aborted || mediaHttpStatus(error)) throw error;
+          return undefined;
+        });
+      // Allow a short pre-roll when starting, but avoid repeated footage at a
+      // discontinuity in a playlist already delivered to the player.
+      const maxPreroll = initial ? 2 : 0.05;
+      if (keyframe !== undefined && requestedOffset - keyframe <= maxPreroll) {
+        directSeek = true;
+        offset = keyframe;
+      }
+    }
+    if (requestedOffset && adjustment) sameInput = false;
     if (!sameInput) {
       inputStage = 'audio';
       try {
@@ -2693,9 +2761,9 @@ async function mux(job, combination, generation) {
     ...inputs,
     '-map', '0:' + video.track.index, '-map', sameInput ? '0:' + audio.track.index : '1:a:0',
     // Decoding the seek pre-roll enables a frame-accurate cut between keyframes.
-    ...(requestedOffset && !job.forceDirectRemux ? ['-c:v', ['hevc', 'h265', 'av1'].includes(video.track.codec_name) ? 'libx265' : 'libx264',
+    ...(requestedOffset && !directSeek ? ['-c:v', ['hevc', 'h265', 'av1'].includes(video.track.codec_name) ? 'libx265' : 'libx264',
       '-preset', 'ultrafast', '-crf', '18', '-force_key_frames', 'expr:gte(t,n_forced*3)'] : ['-c:v', 'copy']),
-    ...muxAudioOptions(audio.track, muxAdjustment, offset > 0, true, directSeek ? offset - requestedOffset : 0),
+    ...muxAudioOptions(audio.track, muxAdjustment, offset > 0, true, directSeek && !sameInput ? offset - requestedOffset : 0),
     '-disposition:a:0', 'default', '-metadata:s:a:0', 'language=' + muxTrackLanguage(audio.track), ...originalAudioOptions(originals),
     '-avoid_negative_ts', 'make_zero', '-max_muxing_queue_size', '1024', '-shortest', '-f', 'hls', '-hls_time', '3',
     '-hls_list_size', '0', '-hls_segment_type', 'mpegts', '-hls_playlist_type', 'event', '-hls_flags', 'temp_file',
@@ -2909,7 +2977,7 @@ async function createSessionDirectory(job) {
 
 const vodSegmentSeconds = 6;
 const hlsRetainedSeconds = 600;
-const hlsAnnouncedGraceMs = 120000;
+const hlsAnnouncedGraceMs = sessionIdle;
 const vodCachedChunks = Math.ceil(hlsRetainedSeconds / vodSegmentSeconds);
 const vodCacheBytes = 192 * 1024 * 1024;
 let vodWorkers = 0;
@@ -2925,14 +2993,21 @@ function initVod(job, pair) {
   return true;
 }
 
-function vodPlaylist(job, rendition) {
+function hlsDurationTags(res, source) {
+  const duration = source?.duration;
+  if (!Number.isFinite(duration) || duration <= 0) return [];
+  res.setHeader('X-Stream-Duration-Ms', String(Math.round(duration * 1000)));
+  return ['#EXT-X-TOTAL-DURATION:' + duration];
+}
+
+function vodPlaylist(job, rendition, durationTags) {
   const { duration, offset } = job.subtitleSource;
   const entries = Array.from({ length: job.vod.count }, (_, index) => {
     const span = Math.min(vodSegmentSeconds, duration - offset - index * vodSegmentSeconds);
     return (index ? '#EXT-X-DISCONTINUITY\n' : '') + '#EXTINF:' + span.toFixed(3) +
       ',\nvod-' + rendition + '-' + index + '.ts';
   });
-  return ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + vodSegmentSeconds,
+  return ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + vodSegmentSeconds, ...durationTags,
     '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', ...entries, '#EXT-X-ENDLIST', ''].join('\n');
 }
 
@@ -3252,6 +3327,10 @@ function readConfiguration(input) {
     if (path && !isAbsolute(path)) throw new Error('Use o caminho absoluto da pasta temporária.');
     next.tempDirPath = path ? resolve(path) : '';
   }
+  if (input.debridEconomyMode !== undefined) {
+    if (typeof input.debridEconomyMode !== 'boolean') throw new Error('Informe uma opção válida de modo econômico.');
+    next.debridEconomyMode = input.debridEconomyMode;
+  }
   if (input.forceDirectRemux !== undefined) {
     if (typeof input.forceDirectRemux !== 'boolean') throw new Error('Informe uma opção válida de remux.');
     next.forceDirectRemux = input.forceDirectRemux;
@@ -3569,7 +3648,7 @@ const server = http.createServer(async (req, res) => {
         addons: config.addons, language: config.language, ready: await toolsReady,
         sources: config.sources || null, profile: config.profile || { mode: 'default', maxGB: null },
         version: manifest.version, vodM3u: config.vodM3u || '', audioOffsetSeconds: config.audioOffsetSeconds || 0,
-        maxConcurrentStreams: maxStreams(), forceDirectRemux: config.forceDirectRemux !== false,
+        maxConcurrentStreams: maxStreams(), debridEconomyMode: config.debridEconomyMode === true, forceDirectRemux: config.forceDirectRemux !== false,
         audioMode: selectedAudioMode(config), ptBrOnlyMode: selectedAudioMode(config) === 'pt-BR',
         tempDirPath: configuredTempDir(),
         links: manifestLinks(config.token)
@@ -3724,11 +3803,12 @@ const server = http.createServer(async (req, res) => {
       return json(res, 404, {});
     }
     const [, token, startPath, file] = hls;
-    const requestedStart = requestURL.searchParams.get('start');
+    const requestedStart = requestURL.searchParams.get('startSec') ?? requestURL.searchParams.get('start');
     if (file === 'index.m3u8' && !startPath && requestedStart !== null) {
       if (!/^\d{1,6}(?:\.\d{1,3})?$/.test(requestedStart)) return json(res, 400, { error: 'Timestamp inválido.' });
       if (Number(requestedStart) > 0) {
-        res.writeHead(302, { Location: '/hls/' + token + '/at/' + Number(requestedStart).toFixed(3) + '/index.m3u8', 'Cache-Control': 'no-store' });
+        const eventQuery = requestURL.searchParams.get('event') === '1' ? '?event=1' : '';
+        res.writeHead(302, { Location: '/hls/' + token + '/at/' + Number(requestedStart).toFixed(3) + '/index.m3u8' + eventQuery, 'Cache-Control': 'no-store' });
         return res.end();
       }
     }
@@ -3772,7 +3852,7 @@ const server = http.createServer(async (req, res) => {
         }
         if (req.method === 'GET' && [...playback.values()].some(previous =>
           previous !== job && previous.clients.size === 1 && previous.clients.has(clientKey) &&
-          (Date.now() - previous.touched >= sessionIdle || (previous.endSent && Date.now() - previous.touched >= sweepInterval)))) {
+          Date.now() - previous.touched >= sessionIdle)) {
           await sweep(false, clientKey, sessionKey);
           job = playback.get(sessionKey);
         }
@@ -3782,7 +3862,6 @@ const server = http.createServer(async (req, res) => {
           job = newJob(identity, seekPairs);
           playback.delete(sessionKey); // Refresh insertion order when an existing token starts a new session.
           playback.set(sessionKey, job);
-          clearTimeout(previous?.idleTimer);
           if (previous?.directory) pendingCleanup.add(previous.directory);
         }
       }
@@ -3815,6 +3894,7 @@ const server = http.createServer(async (req, res) => {
         if (req.method === 'GET') job.endSent = true;
         return json(res, 502, { error: 'A reprodução foi interrompida antes do fim.' });
       }
+      const durationTags = hlsDurationTags(res, job.subtitleSource?.source);
       const subtitles = job.audioMode === 'all' && job.subtitleSource ? subtitleTracks(job.subtitleSource.source) : [];
       const audioGroup = job.renditions || [];
       if (file === 'index.m3u8' && req.method === 'GET' && !job.vod && !job.ended &&
@@ -3828,7 +3908,7 @@ const server = http.createServer(async (req, res) => {
         }
       }
       if (file === 'index.m3u8' && (audioGroup.length || subtitles.length)) {
-        const master = ['#EXTM3U', '#EXT-X-VERSION:3', ...audioGroup.map(({ language, name }, i) =>
+        const master = ['#EXTM3U', '#EXT-X-VERSION:3', ...durationTags, ...audioGroup.map(({ language, name }, i) =>
           '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="aud",NAME="' + name + '",LANGUAGE="' + language +
           '",DEFAULT=' + (i === 0 ? 'YES' : 'NO') + ',AUTOSELECT=YES,URI="audio-' + i + '.m3u8"'),
           ...subtitles.map(track =>
@@ -3844,12 +3924,12 @@ const server = http.createServer(async (req, res) => {
         const rendition = audioPlaylist ? Number(audioPlaylist[1]) + 1 : 0;
         if (rendition > job.renditions.length) return json(res, 404, {});
         res.writeHead(200, { 'Content-Type': 'application/vnd.apple.mpegurl', 'Cache-Control': 'no-store' });
-        return res.end(req.method === 'HEAD' ? undefined : vodPlaylist(job, rendition));
+        return res.end(req.method === 'HEAD' ? undefined : vodPlaylist(job, rendition, durationTags));
       }
       const output = audioPlaylist ? job.audioPlaylists?.[Number(audioPlaylist[1])] : job;
       if (!output) return json(res, 404, {});
       const ended = job.ended && (job.completed || job.exhaustedWithoutProgress);
-      const playlist = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + output.target,
+      const playlist = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + output.target, ...durationTags,
         ...(job.eventPlaylist ? ['#EXT-X-PLAYLIST-TYPE:EVENT'] : []),
         ...(!ended ? ['#EXT-X-START:TIME-OFFSET=0,PRECISE=YES'] : []),
         '#EXT-X-MEDIA-SEQUENCE:' + (output.mediaSequence || 0),
@@ -3875,6 +3955,7 @@ const server = http.createServer(async (req, res) => {
       let body;
       if (playlistRequest) {
         body = ['#EXTM3U', '#EXT-X-VERSION:3', '#EXT-X-TARGETDURATION:' + Math.ceil(duration),
+          ...hlsDurationTags(res, media.source),
           '#EXT-X-MEDIA-SEQUENCE:0', '#EXT-X-PLAYLIST-TYPE:VOD', '#EXTINF:' + duration.toFixed(3) + ',',
           'sub-' + track.index + '.vtt', '#EXT-X-ENDLIST', ''].join('\n');
       } else if (req.method !== 'HEAD') {
@@ -4093,8 +4174,6 @@ function probePrefetchedEpisode() {
 
 function touchJob(job) {
   job.touched = Date.now();
-  if (job.idleTimer) job.idleTimer.refresh();
-  else job.idleTimer = setTimeout(requestIdleSweep, sessionIdle).unref();
 }
 
 function sweep(manual = false, clientKey, keep) {
@@ -4116,8 +4195,7 @@ async function sweepInactive(manual, clientKey, keep) {
     for (const [id, job] of playback) {
       reapRetiredSegments(job, now);
       if (clientKey && (id === keep || job.clients.size !== 1 || !job.clients.has(clientKey))) continue;
-      const idle = clientKey && job.endSent ? sweepInterval : sessionIdle;
-      if (now - job.touched < idle || hlsReaders.has(job.directory)) continue;
+      if (now - job.touched < sessionIdle || hlsReaders.has(job.directory)) continue;
       if (job.vod && [...job.vod.chunks.values()].some(chunk => !chunk.ready || chunk.readers)) continue;
       if (job.started && !job.ended && !job.vod) {
         if (manual) continue;
@@ -4128,7 +4206,6 @@ async function sweepInactive(manual, clientKey, keep) {
         await job.task;
         if (playback.get(id) !== job || hlsReaders.has(job.directory)) continue;
       }
-      clearTimeout(job.idleTimer);
       playback.delete(id);
       if (job.directory) pendingCleanup.add(job.directory);
     }
