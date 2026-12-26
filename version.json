@@ -1,5 +1,5 @@
 {
-  "version": "1.6.1",
+  "version": "1.6.2",
   "exeUrl": "https://github.com/darkk2493/MeuStreamMux-Windows/releases/latest",
-  "notes": "Servidor Windows com aviso de atualização ao iniciar."
+  "notes": "Sincronia adaptativa, cache de mídia e ajuste fino complementar."
 }
